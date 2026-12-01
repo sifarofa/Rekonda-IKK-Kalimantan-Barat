@@ -50,7 +50,15 @@ interface DetailModalProps {
   onOpenAuth: () => void;
 }
 
-type RespondentSortField = 'tahun' | 'triwulan' | 'nama' | 'merk' | 'harga';
+type RespondentSortField =
+  | 'tahun'
+  | 'triwulan'
+  | 'nama'
+  | 'merk'
+  | 'harga'
+  | 'harga26'
+  | 'rasio'
+  | 'tipeSewa';
 type Status2026Filter = 'all' | 'final' | 'merek_acuan' | 'non_final';
 
 export const DetailModal: React.FC<DetailModalProps> = ({
@@ -199,6 +207,7 @@ export const DetailModal: React.FC<DetailModalProps> = ({
       setSortField(field);
       setSortDir('asc');
     }
+    setCurrentPage(1);
   };
 
   // Filter & Sort respondents
@@ -231,15 +240,49 @@ export const DetailModal: React.FC<DetailModalProps> = ({
       );
     }
 
+    const compareNullableNumber = (aNum: number | null, bNum: number | null): number => {
+      if (aNum === null && bNum === null) return 0;
+      if (aNum === null) return 1;
+      if (bNum === null) return -1;
+      return sortDir === 'asc' ? aNum - bNum : bNum - aNum;
+    };
+
+    const getTipeSewaRank = (tipe?: TipeSewaAlat): number => {
+      if (tipe === 'sewa_murni') return 1;
+      if (tipe === 'all_in') return 2;
+      return 3;
+    };
+
     // Sort
     list.sort((a, b) => {
-      let aVal = a[sortField];
-      let bVal = b[sortField];
+      let cmp = 0;
 
-      if (typeof aVal === 'string' && typeof bVal === 'string') {
-        return sortDir === 'asc' ? aVal.localeCompare(bVal) : bVal.localeCompare(aVal);
+      if (sortField === 'harga26') {
+        const aPrev = respondentEvalMap.get(a.id)?.harga ?? null;
+        const bPrev = respondentEvalMap.get(b.id)?.harga ?? null;
+        cmp = compareNullableNumber(aPrev, bPrev);
+      } else if (sortField === 'rasio') {
+        const aPrev = respondentEvalMap.get(a.id)?.harga ?? null;
+        const bPrev = respondentEvalMap.get(b.id)?.harga ?? null;
+        const aRasio = aPrev !== null && aPrev > 0 ? (a.harga / aPrev) * 100 : null;
+        const bRasio = bPrev !== null && bPrev > 0 ? (b.harga / bPrev) * 100 : null;
+        cmp = compareNullableNumber(aRasio, bRasio);
+      } else if (sortField === 'tipeSewa') {
+        const aRank = getTipeSewaRank(a.tipeSewa);
+        const bRank = getTipeSewaRank(b.tipeSewa);
+        cmp = sortDir === 'asc' ? aRank - bRank : bRank - aRank;
+      } else if (sortField === 'nama' || sortField === 'merk') {
+        const aStr = (a[sortField] || '').trim();
+        const bStr = (b[sortField] || '').trim();
+        cmp = sortDir === 'asc' ? aStr.localeCompare(bStr) : bStr.localeCompare(aStr);
+      } else {
+        const aVal = Number(a[sortField] ?? 0);
+        const bVal = Number(b[sortField] ?? 0);
+        cmp = sortDir === 'asc' ? aVal - bVal : bVal - aVal;
       }
-      return sortDir === 'asc' ? (aVal as number) - (bVal as number) : (bVal as number) - (aVal as number);
+
+      if (cmp !== 0) return cmp;
+      return a.nama.localeCompare(b.nama) || a.tahun - b.tahun || a.triwulan - b.triwulan;
     });
 
     return list;
@@ -722,20 +765,29 @@ export const DetailModal: React.FC<DetailModalProps> = ({
                     <span>Harga '27 (Rp)</span> {renderSortIcon('harga')}
                   </th>
 
-                  {/* Harga 2026 (Tahun Lalu) */}
-                  <th className="py-2.5 px-3 text-right whitespace-nowrap bg-slate-50">
-                    <span>Harga '26 (Rp)</span>
+                  {/* Sortable: Harga 2026 (Tahun Lalu) */}
+                  <th
+                    onClick={() => handleSort('harga26')}
+                    className="py-2.5 px-3 text-right whitespace-nowrap bg-slate-50/80 cursor-pointer hover:bg-slate-200 transition-colors group"
+                  >
+                    <span>Harga '26 (Rp)</span> {renderSortIcon('harga26')}
                   </th>
 
-                  {/* Rasio */}
-                  <th className="py-2.5 px-2.5 text-right whitespace-nowrap">
-                    <span>Rasio</span>
+                  {/* Sortable: Rasio */}
+                  <th
+                    onClick={() => handleSort('rasio')}
+                    className="py-2.5 px-2.5 text-right whitespace-nowrap cursor-pointer hover:bg-slate-200 transition-colors group"
+                  >
+                    <span>Rasio</span> {renderSortIcon('rasio')}
                   </th>
 
-                  {/* Jenis Sewa (Khusus 5101 - 5803) */}
+                  {/* Sortable: Jenis Sewa (Khusus 5101 - 5803) */}
                   {isSewaAlat && (
-                    <th className="py-2.5 px-2.5 text-center whitespace-nowrap">
-                      <span>Jenis Sewa</span>
+                    <th
+                      onClick={() => handleSort('tipeSewa')}
+                      className="py-2.5 px-2.5 text-center whitespace-nowrap cursor-pointer hover:bg-slate-200 transition-colors group"
+                    >
+                      <span>Jenis Sewa</span> {renderSortIcon('tipeSewa')}
                     </th>
                   )}
 
