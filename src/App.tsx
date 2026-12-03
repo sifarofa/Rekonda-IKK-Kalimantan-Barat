@@ -17,6 +17,7 @@ import { LkSewaAlatModal } from './components/LkSewaAlatModal';
 import { GlobalSettingsModal } from './components/GlobalSettingsModal';
 import { SimulasiRankingView } from './components/SimulasiRankingView';
 import { BukuPedomanView } from './components/BukuPedomanView';
+import { ReferensiDimensiView } from './components/ReferensiDimensiView';
 import { PROVINSI_LIST, KOMODITAS_LIST, INITIAL_KABUPATEN_DATA } from './data/mockData';
 import {
   ActiveViewType,
@@ -1761,6 +1762,9 @@ export default function App() {
             currentUser={currentUser}
             onOpenAuth={() => setIsAuthModalOpen(true)}
           />
+        ) : activeView === 'referensi_dimensi' ? (
+          /* Referensi Dimensi P x L x T & Range Harga (Natural & Pabrikan) */
+          <ReferensiDimensiView currentUser={currentUser} />
         ) : activeView === 'buku_pedoman' ? (
           /* Buku Pedoman Penggunaan Web untuk Admin Kab/Kota */
           <BukuPedomanView

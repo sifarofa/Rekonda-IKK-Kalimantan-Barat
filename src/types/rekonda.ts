@@ -142,7 +142,8 @@ export type ActiveViewType =
   | 'anomali_rekon'
   | 'simulasi_ranking'
   | 'dokumen_arsip'
-  | 'buku_pedoman';
+  | 'buku_pedoman'
+  | 'referensi_dimensi';
 
 export type ComparisonMode = 'all' | 'merek_acuan' | 'apple_to_apple';
 

@@ -18,7 +18,8 @@ import {
   Settings,
   Lock,
   TrendingUp,
-  BookOpen
+  BookOpen,
+  Ruler
 } from 'lucide-react';
 import { ActiveViewType, RekondaGlobalSettings, UserAuth } from '../types/rekonda';
 
@@ -405,12 +406,30 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </nav>
           </div>
 
-          {/* Group 4: Bantuan & Panduan */}
+          {/* Group 4: Bantuan, Referensi & Panduan */}
           <div>
             <div className="px-2 text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mb-1.5">
-              Panduan Penggunaan
+              Referensi &amp; Panduan
             </div>
             <nav className="space-y-1">
+              <button
+                type="button"
+                onClick={() => onSelectView('referensi_dimensi')}
+                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-bold transition-all text-left cursor-pointer ${
+                  activeView === 'referensi_dimensi'
+                    ? 'bg-emerald-600 text-white shadow-md shadow-emerald-950/40'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+                }`}
+              >
+                <Ruler className="w-4 h-4 shrink-0 text-emerald-300" />
+                <div className="flex-1 truncate">
+                  <div className="font-bold">Referensi Dimensi</div>
+                  <div className="text-[10px] opacity-80 font-normal truncate">
+                    P×L×T &amp; Range Harga
+                  </div>
+                </div>
+              </button>
+
               <button
                 type="button"
                 onClick={() => onSelectView('buku_pedoman')}
