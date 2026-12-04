@@ -288,26 +288,19 @@ export async function downloadBukuPedomanPdf(params: {
   );
 
   // Bab 3
-  addSectionHeader('Bab 3', "Memahami Basis '26 vs '27, Final '26 & Merek Acuan");
+  addSectionHeader('Bab 3', "Memahami Status Final & Non Final '26 di Detail Rekonda");
   addParagraph("Harga 2026 di tabel utama berasal dari hasil finalisasi IKK Rekonda 2026, sedangkan Harga 2027 sementara mengagregasi seluruh responden survei berjalan.");
-  addBullet("Penanda Final '26 vs Webentry (Non-Final)", "Di bawah angka Harga '26 tiap responden di Detail Rekonda tertera status Final '26 (ikut final 2026), Webentry (Non-Final), Non-Acuan '26, atau Baru '27.");
+  addBullet("Penanda Final vs Non Final", "Di bawah angka Harga '26 tiap responden di Detail Rekonda tertera status Final (ikut finalisasi 2026) atau Non Final (berasal dari Webentry, non-acuan, atau responden baru 2027).");
   addScreenshotFigure(
-    'Gambar 3.1 — Strip Basis 26 vs 27 & Penanda Status Responden di Detail Rekonda',
+    'Gambar 3.1 — Strip Status & Penanda Final / Non Final di Detail Rekonda',
     '/assets/pedoman/05b_basis_hitung_analisis.png',
     [
-      '[1] Strip Basis 26 vs 27: Menampilkan Merek Acuan 26 serta rekap jumlah responden Final 26 vs Webentry.',
-      '[2] Label Bawah Harga 26: Penanda Webentry (Non-Final) menjelaskan responden yang tidak dihitung pada final 2026 namun tetap dicatat di 2027.'
+      "[1] Strip & Filter Status '26: Menampilkan rekap jumlah responden Final vs Non Final beserta filter cepat Semua, Final, dan Non Final.",
+      '[2] Label Bawah Harga 26: Penanda Final dan Non Final memudahkan identifikasi sumber perhitungan 2026.'
     ]
   );
-  addBullet('Mode Basis Hitung di Rekon Daerah', 'Pada toolbar tabel utama tersedia pemilih Basis Hitung (Semua Responden 27 / Filter Merek Acuan 26 / Apple-to-Apple Final 26) serta keterangan halus +N non-final 26 di bawah Harga 2027.');
-  addScreenshotFigure(
-    'Gambar 3.2 — Pemilih Basis Hitung & Penanda +N Non-Final 26 di Tabel Utama',
-    '/assets/pedoman/05_rekon_daerah_basis_hitung.png',
-    [
-      '[1] Dropdown Basis Hitung: Ubah mode perbandingan ke Filter Merek Acuan 26 atau Apple-to-Apple (Final 26) tanpa mengubah data.',
-      '[2] Indikator +N non-final 26: Memberi informasi bahwa rata-rata 2027 menyertakan entri non-final tahun lalu.'
-    ]
-  );
+  addBullet('Evaluasi Anomali Per Merek', 'Pada menu Anomali Rekon Daerah, penghitungan rasio dan CV otomatis dievaluasi pada level merek masing-masing agar perbandingan antarresponden lebih apple-to-apple.');
+
 
   // Bab 4
   addSectionHeader('Bab 4', 'Konfirmasi Sewa Alat Berat & Genset (Kode 5101 - 5803)');

@@ -463,19 +463,18 @@ export const BukuPedomanView: React.FC<BukuPedomanViewProps> = ({
       {
         id: 'final_merek_acuan',
         number: 'Bab 3',
-        title: "Memahami Basis '26 vs '27, Final '26 & Merek Acuan",
+        title: "Memahami Status Final & Non Final '26 di Detail Rekonda",
         subtitle:
-          "Cara membaca penanda Final '26, Webentry (Non-Final), +N non-final '26, dan dropdown Basis Hitung agar perbandingan akurat.",
+          "Cara membaca penanda Final dan Non Final di kolom Harga '26 serta filter Status '26 di Detail Rekonda.",
         badge: 'Analisis',
         keywords: [
           'final',
+          'non final',
           'webentry',
           'merek acuan',
-          'apple to apple',
-          'basis hitung',
+          'status 26',
           'rasio',
-          '2026',
-          'non-final'
+          '2026'
         ],
         renderContent: () => (
           <div className="space-y-4 text-xs sm:text-[13px] text-slate-700 leading-relaxed">
@@ -486,32 +485,18 @@ export const BukuPedomanView: React.FC<BukuPedomanViewProps> = ({
               <strong>2027</strong>:
             </p>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div className="border border-slate-200 rounded-lg p-3 bg-white">
-                <div className="text-[11px] font-semibold text-emerald-700">Final &rsquo;26</div>
+                <div className="text-[11px] font-semibold text-emerald-700">Final</div>
                 <p className="text-[11.5px] text-slate-600 mt-1">
                   Responden dan mereknya ikut dihitung pada hasil final IKK Rekonda 2026.
                 </p>
               </div>
               <div className="border border-slate-200 rounded-lg p-3 bg-white">
-                <div className="text-[11px] font-semibold text-amber-700">
-                  Webentry (Non-Final)
-                </div>
+                <div className="text-[11px] font-semibold text-amber-700">Non Final</div>
                 <p className="text-[11.5px] text-slate-600 mt-1">
-                  Tahun lalu hanya tercatat di Webentry dan tidak ikut hitungan final 2026, namun
-                  tetap masuk pengumpulan 2027.
-                </p>
-              </div>
-              <div className="border border-slate-200 rounded-lg p-3 bg-white">
-                <div className="text-[11px] font-semibold text-amber-700">Non-Acuan &rsquo;26</div>
-                <p className="text-[11.5px] text-slate-600 mt-1">
-                  Merek responden berbeda dengan <em>Merek Acuan</em> pada finalisasi tahun lalu.
-                </p>
-              </div>
-              <div className="border border-slate-200 rounded-lg p-3 bg-white">
-                <div className="text-[11px] font-semibold text-slate-500">Baru &rsquo;27</div>
-                <p className="text-[11.5px] text-slate-600 mt-1">
-                  Responden baru pada pengumpulan berjalan yang belum ada di database 2026.
+                  Responden tahun lalu berasal dari Webentry (tidak ikut hitungan final 2026),
+                  merek non-acuan, atau responden baru pada survei 2027.
                 </p>
               </div>
             </div>
@@ -519,57 +504,36 @@ export const BukuPedomanView: React.FC<BukuPedomanViewProps> = ({
             <div className="bg-indigo-50/70 border border-indigo-200 rounded-lg p-3.5 space-y-1.5">
               <div className="font-bold text-indigo-950 flex items-center gap-1.5">
                 <Layers className="w-4 h-4 text-indigo-600" />
-                <span>Menggunakan Dropdown &ldquo;Basis Hitung&rdquo; (Tanpa Menghapus Data)</span>
+                <span>Filter Status &rsquo;26 di Detail Rekonda &amp; Evaluasi Per Merek</span>
               </div>
               <ul className="list-disc list-inside text-xs text-indigo-950/90 space-y-1">
                 <li>
-                  <strong>Semua Responden &rsquo;27:</strong> mode default seluruh responden survei
-                  dengan penanda halus <span className="text-amber-700 font-medium">+N non-final &rsquo;26</span>.
+                  <strong>Filter Status &rsquo;26 (Semua / Final / Non Final):</strong> memudahkan
+                  pengecekan responden mana saja yang ikut finalisasi tahun lalu versus non-final.
                 </li>
                 <li>
-                  <strong>Filter Merek Acuan &rsquo;26:</strong> menghitung rata-rata sementara khusus
-                  responden dengan merek yang sama seperti Merek Acuan final 2026.
-                </li>
-                <li>
-                  <strong>Apple-to-Apple (Final &rsquo;26):</strong> menghitung rata-rata sementara
-                  khusus responden yang ikut finalisasi 2026 agar perbandingan setara.
+                  <strong>Evaluasi Anomali Per Merek:</strong> pada menu Anomali Rekon Daerah, nilai
+                  CV dan rasio dihitung per masing-masing merek agar perbandingan antarresponden
+                  tetap apple-to-apple.
                 </li>
               </ul>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 gap-4">
               {renderScreenshotCard({
                 figure: 'Gambar 3.1',
-                title: "Strip Basis '26 vs '27 & Penanda Webentry di Detail Rekonda",
+                title: "Strip Basis '26 vs '27 & Penanda Final / Non Final di Detail Rekonda",
                 src: '/assets/pedoman/05b_basis_hitung_analisis.png',
                 callouts: [
                   {
                     num: 1,
-                    label: "Strip Basis '26 vs '27",
-                    desc: 'Merangkum jumlah responden Final 26, Webentry, serta merek acuan 2026 dengan tombol filter cepat di kanan.'
+                    label: "Strip & Filter Status '26",
+                    desc: 'Merangkum jumlah responden Final dan Non Final serta menyediakan pilihan filter cepat Semua, Final, atau Non Final.'
                   },
                   {
                     num: 2,
                     label: "Label di Bawah Harga '26",
-                    desc: 'Menandai secara bersih apakah baris tersebut Final 26 atau Webentry (Non-Final).'
-                  }
-                ]
-              })}
-
-              {renderScreenshotCard({
-                figure: 'Gambar 3.2',
-                title: 'Toolbar Basis Hitung & Penanda +N non-final 26 di Rekon Daerah',
-                src: '/assets/pedoman/05_rekon_daerah_basis_hitung.png',
-                callouts: [
-                  {
-                    num: 1,
-                    label: 'Dropdown Basis Hitung',
-                    desc: 'Ganti mode perbandingan (Semua Responden / Filter Merek Acuan / Apple-to-Apple) secara instan tanpa mengubah data asli.'
-                  },
-                  {
-                    num: 2,
-                    label: "Keterangan +N non-final '26",
-                    desc: 'Menginformasikan jumlah entri yang tahun lalu berstatus non-final namun dihitung pada survei 2027.'
+                    desc: 'Menandai secara bersih apakah baris tersebut berstatus Final atau Non Final.'
                   }
                 ]
               })}

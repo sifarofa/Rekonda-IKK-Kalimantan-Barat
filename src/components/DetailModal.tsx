@@ -60,7 +60,7 @@ type RespondentSortField =
   | 'harga26'
   | 'rasio'
   | 'tipeSewa';
-type Status2026Filter = 'all' | 'final' | 'merek_acuan' | 'non_final';
+type Status2026Filter = 'all' | 'final' | 'non_final';
 
 export const DetailModal: React.FC<DetailModalProps> = ({
   isOpen,
@@ -231,8 +231,6 @@ export const DetailModal: React.FC<DetailModalProps> = ({
     // Filter by 2026 Final Participation Status
     if (status2026Filter === 'final') {
       list = list.filter((r) => respondentEvalMap.get(r.id)?.status2026 === 'final');
-    } else if (status2026Filter === 'merek_acuan') {
-      list = list.filter((r) => respondentEvalMap.get(r.id)?.matchesMerekAcuan);
     } else if (status2026Filter === 'non_final') {
       list = list.filter((r) => respondentEvalMap.get(r.id)?.status2026 !== 'final');
     }
@@ -472,13 +470,11 @@ export const DetailModal: React.FC<DetailModalProps> = ({
                   {evalSummary.nonFinalTotal > 0 && (
                     <span
                       className="text-slate-500"
-                      title="Sebagian responden pada pengumpulan 2027 tidak masuk perhitungan final 2026 (Webentry, non-acuan, atau responden baru). Seluruh entri tetap tersimpan."
+                      title="Sebagian responden pada pengumpulan 2027 tidak masuk perhitungan final 2026. Seluruh entri tetap tersimpan."
                     >
                       {[
-                        evalSummary.finalCount > 0 ? `${evalSummary.finalCount} Final '26` : null,
-                        evalSummary.nonFinalWebCount > 0 ? `${evalSummary.nonFinalWebCount} Webentry` : null,
-                        evalSummary.nonFinalMerekCount > 0 ? `${evalSummary.nonFinalMerekCount} Non-Acuan` : null,
-                        evalSummary.baruCount > 0 ? `${evalSummary.baruCount} Baru '27` : null
+                        evalSummary.finalCount > 0 ? `${evalSummary.finalCount} Final` : null,
+                        evalSummary.nonFinalTotal > 0 ? `${evalSummary.nonFinalTotal} Non Final` : null
                       ]
                         .filter(Boolean)
                         .join(' · ')}
@@ -510,38 +506,35 @@ export const DetailModal: React.FC<DetailModalProps> = ({
                         setSelectedMerk('all');
                         setCurrentPage(1);
                       }}
-                      title="Hitung rata-rata khusus responden yang ikut perhitungan final IKK Rekonda 2026 (Apple-to-Apple)"
+                      title="Hitung rata-rata khusus responden berstatus Final"
                       className={`px-2 py-0.5 rounded text-[10.5px] font-semibold transition-colors cursor-pointer ${
                         status2026Filter === 'final'
                           ? 'bg-emerald-600 text-white'
                           : 'bg-white text-emerald-700 hover:bg-emerald-50 border border-slate-200'
                       }`}
                     >
-                      Final '26: Rp {formatRupiahNumber(evalSummary.finalAvg)}
+                      Final: Rp {formatRupiahNumber(evalSummary.finalAvg)}
                       {evalSummary.finalRasio > 0 ? ` (${formatPercent(evalSummary.finalRasio)}%)` : ''}
                     </button>
                   )}
-                  {refMeta26.merekAcuanList.length > 0 &&
-                    evalSummary.acuanCount > 0 &&
-                    evalSummary.acuanCount < evalSummary.total && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setStatus2026Filter('merek_acuan');
-                          setSelectedMerk('all');
-                          setCurrentPage(1);
-                        }}
-                        title={`Hitung rata-rata khusus responden bermerek acuan (${refMeta26.merekAcuanList.join(', ')})`}
-                        className={`px-2 py-0.5 rounded text-[10.5px] font-semibold transition-colors cursor-pointer ${
-                          status2026Filter === 'merek_acuan'
-                            ? 'bg-indigo-600 text-white'
-                            : 'bg-white text-indigo-700 hover:bg-indigo-50 border border-slate-200'
-                        }`}
-                      >
-                        Acuan '26: Rp {formatRupiahNumber(evalSummary.acuanAvg)}
-                        {evalSummary.acuanRasio > 0 ? ` (${formatPercent(evalSummary.acuanRasio)}%)` : ''}
-                      </button>
-                    )}
+                  {evalSummary.nonFinalTotal > 0 && evalSummary.finalCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStatus2026Filter('non_final');
+                        setSelectedMerk('all');
+                        setCurrentPage(1);
+                      }}
+                      title="Tampilkan khusus responden berstatus Non Final"
+                      className={`px-2 py-0.5 rounded text-[10.5px] font-semibold transition-colors cursor-pointer ${
+                        status2026Filter === 'non_final'
+                          ? 'bg-amber-600 text-white'
+                          : 'bg-white text-amber-700 hover:bg-amber-50 border border-slate-200'
+                      }`}
+                    >
+                      Non Final ({evalSummary.nonFinalTotal})
+                    </button>
+                  )}
                 </div>
               </div>
             )}
@@ -695,11 +688,8 @@ export const DetailModal: React.FC<DetailModalProps> = ({
                   className="bg-white border border-slate-300 text-slate-800 text-xs rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-rose-500 cursor-pointer font-medium"
                 >
                   <option value="all">Semua ({evalSummary.total})</option>
-                  <option value="final">✓ Ikut Final '26 ({evalSummary.finalCount})</option>
-                  {refMeta26.merekAcuanList.length > 0 && (
-                    <option value="merek_acuan">★ Merek Acuan '26 ({evalSummary.acuanCount})</option>
-                  )}
-                  <option value="non_final">⚠ Non-Final '26 / Baru ({evalSummary.nonFinalTotal})</option>
+                  <option value="final">Final ({evalSummary.finalCount})</option>
+                  <option value="non_final">Non Final ({evalSummary.nonFinalTotal})</option>
                 </select>
               </div>
 
@@ -878,7 +868,7 @@ export const DetailModal: React.FC<DetailModalProps> = ({
                                 className={isNonFinal ? 'text-slate-500' : 'text-slate-800 font-semibold'}
                                 title={
                                   prevData.sourceText
-                                    ? `Sumber: ${prevData.sourceText}${isNonFinal ? ' (Tidak ikut hitungan final 2026)' : ' (Ikut hitungan final 2026)'}`
+                                    ? `Sumber: ${prevData.sourceText}${isNonFinal ? ' (Non Final)' : ' (Final)'}`
                                     : undefined
                                 }
                               >
@@ -891,19 +881,8 @@ export const DetailModal: React.FC<DetailModalProps> = ({
                                       ? 'text-emerald-700'
                                       : 'text-amber-700'
                                   }`}
-                                  title={
-                                    prevData.status2026 === 'final'
-                                      ? 'Responden ini masuk dalam perhitungan final IKK Rekonda 2026.'
-                                      : prevData.status2026 === 'non_final_webentry'
-                                      ? 'Responden ini tahun lalu hanya tercatat di Webentry dan tidak ikut perhitungan final IKK Rekonda 2026.'
-                                      : `Merek berbeda dari Merek Acuan final 2026 (${refMeta26.merekAcuanList.join(', ')}).`
-                                  }
                                 >
-                                  {prevData.status2026 === 'final'
-                                    ? "Final '26"
-                                    : prevData.status2026 === 'non_final_webentry'
-                                    ? 'Webentry (Non-Final)'
-                                    : "Non-Acuan '26"}
+                                  {prevData.status2026 === 'final' ? 'Final' : 'Non Final'}
                                 </div>
                               )}
                             </div>
@@ -911,8 +890,8 @@ export const DetailModal: React.FC<DetailModalProps> = ({
                             <div>
                               <span className="text-slate-400 font-mono" title="Responden tidak ditemukan di database 2026">-</span>
                               {!isSewaAlat && (
-                                <div className="font-sans text-[10px] text-slate-400 mt-0.5">
-                                  Baru '27
+                                <div className="font-sans text-[10px] font-medium text-amber-700 mt-0.5">
+                                  Non Final
                                 </div>
                               )}
                             </div>

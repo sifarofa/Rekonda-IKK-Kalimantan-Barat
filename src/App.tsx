@@ -33,7 +33,6 @@ import {
   LkSewaAlatData,
   RekondaGlobalSettings,
   DEFAULT_GLOBAL_SETTINGS,
-  ComparisonMode,
   MerekRekonStatusEntry
 } from './types/rekonda';
 import { AppDocument } from './types/documents';
@@ -210,9 +209,6 @@ export default function App() {
   const [selectedProvinsi, setSelectedProvinsi] = useState<Provinsi>(PROVINSI_LIST[0]);
   const [komoditasIndex, setKomoditasIndex] = useState<number>(0);
   const selectedKomoditas = komoditasList[komoditasIndex] || komoditasList[0];
-
-  // Comparison mode for main table & anomaly table (Semua Responden vs Filter Merek Acuan '26 vs Apple-to-Apple Final '26)
-  const [comparisonMode, setComparisonMode] = useState<ComparisonMode>('all');
 
   // Helper to ensure default template notes are blank, prices are cleaned, and status is 2-state
   const sanitizeCatatan = (db: Record<string, KabupatenRekon[]>): Record<string, KabupatenRekon[]> => {
@@ -764,13 +760,13 @@ export default function App() {
     });
   }, [database, currentKey, selectedProvinsi.kode, selectedKomoditas]);
 
-  // Projected dataset for display & comparison mode (non-destructive: keeps raw respondents untouched)
+  // Projected dataset for display (non-destructive: keeps raw respondents untouched)
   const projectedKabupatenData = useMemo(
     () =>
       currentKabupatenData.map((k) =>
-        projectKabupatenByComparisonMode(k, selectedKomoditas.kode, comparisonMode)
+        projectKabupatenByComparisonMode(k, selectedKomoditas.kode, 'all')
       ),
-    [currentKabupatenData, selectedKomoditas.kode, comparisonMode]
+    [currentKabupatenData, selectedKomoditas.kode]
   );
 
   // Recalculate kabupaten metrics according to IKK cross-year 2026/2027 specs
@@ -1016,7 +1012,7 @@ export default function App() {
             const projectedBrands = projectKabupatenBrandsForAnomali(
               candidate,
               komKode,
-              comparisonMode
+              'all'
             );
             const allResolved =
               projectedBrands.length > 0 &&
@@ -1773,8 +1769,6 @@ export default function App() {
               selectedKomoditas={selectedKomoditas}
               dbKey={currentKey}
               density={displaySettings.density}
-              comparisonMode={comparisonMode}
-              onChangeComparisonMode={setComparisonMode}
               onOpenDetail={(item) => {
                 const rawItem =
                   currentKabupatenData.find((k) => k.id === item.id || k.kode === item.kode) || item;
@@ -1825,8 +1819,6 @@ export default function App() {
             provinsi={selectedProvinsi}
             selectedKomoditas={selectedKomoditas}
             currentUser={currentUser}
-            comparisonMode={comparisonMode}
-            onChangeComparisonMode={setComparisonMode}
             onOpenAuth={() => setIsAuthModalOpen(true)}
             onUpdateAnomali={handleUpdateAnomali}
             onOpenLkSewaAlat={(komKode, kabKode) => handleOpenLkModal(komKode, kabKode)}

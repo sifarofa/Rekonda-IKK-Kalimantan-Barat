@@ -20,13 +20,11 @@ import {
   Clock,
   Filter,
   Calculator,
-  Layers,
   Pencil,
   X
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import {
-  ComparisonMode,
   KabupatenRekon,
   StatusRekon,
   TipeSewaAlat,
@@ -39,15 +37,12 @@ import { formatRupiahNumber, formatRupiahCurrency, formatPercent } from '../util
 import { isSewaAlatKomoditas, getSewaAlatKabStatus } from '../utils/sewaAlatCalculator';
 import {
   ProjectedKabupatenRekon,
-  projectKabupatenByComparisonMode,
   projectKabupatenBrandsForAnomali,
   Harga2026Source,
   cleanAutoCatatan
 } from '../utils/rekonComparison';
 import { downloadAnomaliRekonPdf } from '../utils/pdfExport';
 import { KABUPATEN_KALBAR_LIST } from '../data/kabupatenList';
-
-export type AnomaliGranularityMode = 'merek' | 'kabupaten';
 
 interface AnomaliItem {
   id: string;
@@ -89,8 +84,6 @@ interface AnomaliRekonTableProps {
   onOpenDetail: (kab: KabupatenRekon, komoditas: Komoditas, initialMerk?: string) => void;
   onOpenLkSewaAlat?: (komKode: string, kabKode: string) => void;
   onChangeTipeSewa?: (dbKey: string, kabKode: string, nextTipe: TipeSewaAlat) => void;
-  comparisonMode?: ComparisonMode;
-  onChangeComparisonMode?: (mode: ComparisonMode) => void;
   density?: DisplayDensity;
 }
 
@@ -116,8 +109,6 @@ export const AnomaliRekonTable: React.FC<AnomaliRekonTableProps> = ({
   onOpenDetail,
   onOpenLkSewaAlat,
   onChangeTipeSewa,
-  comparisonMode = 'all',
-  onChangeComparisonMode,
   density = 'normal'
 }) => {
   // Determine role isolation
@@ -182,9 +173,6 @@ export const AnomaliRekonTable: React.FC<AnomaliRekonTableProps> = ({
     }
   }, [isKabupatenRole, currentUser.kabupatenKode]);
 
-  // Granularity mode: 'merek' (brand-level CV + IKK Rekonda/Webentry 2026 lookup) vs 'kabupaten' (combined)
-  const [granularityMode, setGranularityMode] = useState<AnomaliGranularityMode>('merek');
-
   // Pagination & Sorting
   const [entriesPerPage, setEntriesPerPage] = useState<number>(25);
   const [currentPage, setCurrentPage] = useState<number>(1);
@@ -196,7 +184,7 @@ export const AnomaliRekonTable: React.FC<AnomaliRekonTableProps> = ({
   const [editingNoteText, setEditingNoteText] = useState<string>('');
   const [savedRowId, setSavedRowId] = useState<string | null>(null);
 
-  // Gather ALL anomalies across ALL commodities in the database
+  // Gather ALL anomalies across ALL commodities in the database (evaluated per brand)
   const allAnomalies = useMemo(() => {
     const list: AnomaliItem[] = [];
 
@@ -205,89 +193,48 @@ export const AnomaliRekonTable: React.FC<AnomaliRekonTableProps> = ({
       const kabList = database[dbKey] || [];
 
       kabList.forEach((rawKab) => {
-        if (granularityMode === 'merek') {
-          const brandProjections = projectKabupatenBrandsForAnomali(
-            rawKab,
-            kom.kode,
-            comparisonMode
-          );
+        const brandProjections = projectKabupatenBrandsForAnomali(
+          rawKab,
+          kom.kode,
+          'all'
+        );
 
-          brandProjections.forEach((bp) => {
-            let anomalyType: AnomaliItem['anomalyType'] = 'CV Tinggi (> 20%)';
-            if (bp.isPreservedSummaryRow) {
-              anomalyType = 'Terkonfirmasi (Gabungan)';
-            } else if (bp.isCVAnomaly && bp.isRasioAnomaly) {
-              anomalyType = 'Ganda (CV & Rasio)';
-            } else if (bp.isRasioAnomaly) {
-              anomalyType = 'Rasio Ekstrem (< 80% / > 120%)';
-            } else if (!bp.isCVAnomaly && !bp.isRasioAnomaly) {
-              anomalyType = 'Terkonfirmasi (Gabungan)';
-            }
-
-            list.push({
-              id: `${kom.kode}_${rawKab.kode}__${bp.brandKey}`,
-              dbKey,
-              komoditas: kom,
-              kabupaten: bp.kabupaten,
-              rawKabupaten: rawKab,
-              brandKey: bp.brandKey,
-              brandLabel: bp.brandLabel,
-              isSingleBrandKab: bp.isSingleBrandKab,
-              isPreservedSummaryRow: bp.isPreservedSummaryRow,
-              matchesMerekAcuan: bp.matchesMerekAcuan,
-              sumber2026: bp.sumber2026,
-              respondentCount: bp.respondentCount,
-              statusOrigin: bp.statusOrigin,
-              isCVAnomaly: bp.isCVAnomaly,
-              isRasioAnomaly: bp.isRasioAnomaly,
-              anomalyType
-            });
-          });
-        } else {
-          const kab = projectKabupatenByComparisonMode(rawKab, kom.kode, comparisonMode);
-          const isCV = kab.harga2027 > 0 && kab.koefisienVariasi > 20;
-          const isRasio =
-            kab.harga2027 > 0 && kab.harga2026 > 0 && (kab.rasio > 120 || kab.rasio < 80);
-          const hasExplicitStatus = kab.statusRekon === 'rekon_selesai';
-
-          if (isCV || isRasio || hasExplicitStatus) {
-            let anomalyType: AnomaliItem['anomalyType'] = 'CV Tinggi (> 20%)';
-            if (isCV && isRasio) {
-              anomalyType = 'Ganda (CV & Rasio)';
-            } else if (isRasio) {
-              anomalyType = 'Rasio Ekstrem (< 80% / > 120%)';
-            }
-
-            const cleanedCatatan = cleanAutoCatatan(kab.catatan);
-
-            list.push({
-              id: `${kom.kode}_${kab.kode}`,
-              dbKey,
-              komoditas: kom,
-              kabupaten: {
-                ...kab,
-                catatan: cleanedCatatan
-              },
-              rawKabupaten: rawKab,
-              brandKey: '__ALL__',
-              brandLabel: kab.namaKualitas && kab.namaKualitas !== '-' ? kab.namaKualitas : 'Gabungan',
-              isSingleBrandKab: true,
-              matchesMerekAcuan: true,
-              sumber2026: kab.harga2026 > 0 ? 'IKK Rekonda' : 'Tidak Ada',
-              respondentCount: rawKab.respondents?.length || 0,
-              statusOrigin:
-                kab.statusRekon === 'rekon_selesai' || cleanedCatatan !== '' ? 'inherited_kab' : 'default',
-              isCVAnomaly: isCV,
-              isRasioAnomaly: isRasio,
-              anomalyType
-            });
+        brandProjections.forEach((bp) => {
+          let anomalyType: AnomaliItem['anomalyType'] = 'CV Tinggi (> 20%)';
+          if (bp.isPreservedSummaryRow) {
+            anomalyType = 'Terkonfirmasi (Gabungan)';
+          } else if (bp.isCVAnomaly && bp.isRasioAnomaly) {
+            anomalyType = 'Ganda (CV & Rasio)';
+          } else if (bp.isRasioAnomaly) {
+            anomalyType = 'Rasio Ekstrem (< 80% / > 120%)';
+          } else if (!bp.isCVAnomaly && !bp.isRasioAnomaly) {
+            anomalyType = 'Terkonfirmasi (Gabungan)';
           }
-        }
+
+          list.push({
+            id: `${kom.kode}_${rawKab.kode}__${bp.brandKey}`,
+            dbKey,
+            komoditas: kom,
+            kabupaten: bp.kabupaten,
+            rawKabupaten: rawKab,
+            brandKey: bp.brandKey,
+            brandLabel: bp.brandLabel,
+            isSingleBrandKab: bp.isSingleBrandKab,
+            isPreservedSummaryRow: bp.isPreservedSummaryRow,
+            matchesMerekAcuan: bp.matchesMerekAcuan,
+            sumber2026: bp.sumber2026,
+            respondentCount: bp.respondentCount,
+            statusOrigin: bp.statusOrigin,
+            isCVAnomaly: bp.isCVAnomaly,
+            isRasioAnomaly: bp.isRasioAnomaly,
+            anomalyType
+          });
+        });
       });
     });
 
     return list;
-  }, [database, komoditasList, provinsi.kode, comparisonMode, granularityMode]);
+  }, [database, komoditasList, provinsi.kode]);
 
   // Total anomalies across Kalbar
   const totalAnomaliesCount = allAnomalies.length;
@@ -499,7 +446,6 @@ export const AnomaliRekonTable: React.FC<AnomaliRekonTableProps> = ({
   };
 
   const getItemMerkArg = (item: AnomaliItem): string | undefined =>
-    granularityMode === 'merek' &&
     !item.isPreservedSummaryRow &&
     item.brandKey !== '__ALL__' &&
     item.brandKey !== '__PRESERVED__'
@@ -572,15 +518,15 @@ export const AnomaliRekonTable: React.FC<AnomaliRekonTableProps> = ({
   const handlePrint = () => {
     downloadAnomaliRekonPdf({
       title: isKabupatenRole
-        ? `Daftar Anomali Harga (${granularityMode === 'merek' ? 'Level Merek' : 'Gabungan'}): [${currentUser.kabupatenKode}] ${currentUser.kabupatenNama || ''}`
-        : `Daftar Anomali CV & Rasio (${granularityMode === 'merek' ? 'Level Merek' : 'Gabungan'}) REKONDA 2026/2027`,
+        ? `Daftar Anomali Harga: [${currentUser.kabupatenKode}] ${currentUser.kabupatenNama || ''}`
+        : 'Daftar Anomali CV & Rasio REKONDA 2026/2027',
       subtitle: `[${provinsi.kode}] ${provinsi.nama}`,
       rows: filteredAndSortedData.map((item, idx) => ({
         no: idx + 1,
         komoditasKode: item.komoditas.kode,
         komoditasNama: item.komoditas.nama,
-        merek: granularityMode === 'merek' ? item.brandLabel : undefined,
-        sumber2026: granularityMode === 'merek' ? item.sumber2026 : undefined,
+        merek: item.brandLabel,
+        sumber2026: item.sumber2026,
         kabKode: item.kabupaten.kode,
         kabNama: item.kabupaten.nama,
         harga2027: item.kabupaten.harga2027,
@@ -751,55 +697,13 @@ export const AnomaliRekonTable: React.FC<AnomaliRekonTableProps> = ({
                 </span>
               </h2>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                {granularityMode === 'merek'
-                  ? 'Evaluasi s/d Level Merek: CV dihitung khusus sesama merek · Harga 2026 mengambil IKK Responden 2026 (jika merek sesuai) atau IKK Webentry (fallback) · Konfirmasi Kab/Kota tetap terjaga.'
-                  : isKabupatenRole
-                  ? 'Menampilkan anomali Koefisien Variasi (> 20%) dan Rasio harga (< 80% / > 120%) gabungan wilayah Anda.'
-                  : 'Menampilkan seluruh kabupaten/kota yang mengalami anomali Koefisien Variasi (> 20%) dan Rasio perbandingan harga (< 80% / > 120%) lintas 89 komoditas.'}
+                {isKabupatenRole
+                  ? 'Evaluasi s/d Level Merek wilayah Anda: CV dihitung sesama merek · Harga 2026 mengambil IKK Responden 2026 (jika merek sesuai) atau IKK Webentry (fallback).'
+                  : 'Evaluasi s/d Level Merek: CV dihitung khusus sesama merek · Harga 2026 mengambil IKK Responden 2026 (jika merek sesuai) atau IKK Webentry (fallback) · Konfirmasi Kab/Kota tetap terjaga.'}
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div
-                className="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-300 rounded-md px-2 py-1 text-xs"
-                title="Pilih rincian evaluasi anomali: Per Merek (menghindari lonjakan CV akibat beda merek pabrikan) atau Gabungan Kab/Kota."
-              >
-                <Filter className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                <select
-                  value={granularityMode}
-                  onChange={(e) => {
-                    setGranularityMode(e.target.value as AnomaliGranularityMode);
-                    setEditingNoteRowId(null);
-                    setCurrentPage(1);
-                  }}
-                  className="bg-transparent font-bold text-slate-800 focus:outline-none cursor-pointer"
-                >
-                  <option value="merek">Level: Per Merek (CV Spesifik)</option>
-                  <option value="kabupaten">Level: Per Kab/Kota (Gabungan)</option>
-                </select>
-              </div>
-
-              {onChangeComparisonMode && (
-                <div
-                  className="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-300 rounded-md px-2 py-1 text-xs"
-                  title="Ubah basis penghitungan Harga 2027 (Semua Responden vs Filter Merek Acuan '26 vs Apple-to-Apple Final '26) untuk melihat anomali sesungguhnya."
-                >
-                  <Layers className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                  <select
-                    value={comparisonMode}
-                    onChange={(e) => {
-                      onChangeComparisonMode(e.target.value as ComparisonMode);
-                      setCurrentPage(1);
-                    }}
-                    className="bg-transparent font-bold text-slate-800 focus:outline-none cursor-pointer"
-                  >
-                    <option value="all">Basis: Semua Responden '27</option>
-                    <option value="merek_acuan">Basis: Filter Merek Acuan '26</option>
-                    <option value="apple_to_apple">Basis: Apple-to-Apple (Final '26)</option>
-                  </select>
-                </div>
-              )}
-
               <button
                 type="button"
                 onClick={handleExportExcel}
@@ -1083,7 +987,6 @@ export const AnomaliRekonTable: React.FC<AnomaliRekonTableProps> = ({
                   const sewaSt = isSewaAlatItem ? getSewaAlatKabStatus(item.kabupaten) : null;
                   const merkArg = getItemMerkArg(item);
                   const detailMerkParam =
-                    granularityMode === 'merek' &&
                     !item.isSingleBrandKab &&
                     !item.isPreservedSummaryRow &&
                     item.brandKey !== '__ALL__' &&
@@ -1109,7 +1012,7 @@ export const AnomaliRekonTable: React.FC<AnomaliRekonTableProps> = ({
                           <span className="font-mono text-slate-400 text-[10px]">[{item.komoditas.kode}]</span>{' '}
                           <span className="font-bold text-slate-900">{item.komoditas.nama}</span>
                         </div>
-                        {granularityMode === 'merek' && (!item.isSingleBrandKab || item.isPreservedSummaryRow) && (
+                        {(!item.isSingleBrandKab || item.isPreservedSummaryRow) && (
                           <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[10.5px]">
                             <span
                               className="font-bold text-indigo-800 truncate max-w-[205px]"
@@ -1129,7 +1032,7 @@ export const AnomaliRekonTable: React.FC<AnomaliRekonTableProps> = ({
                         <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
                           <span className="text-[10px] text-slate-500 font-mono">
                             {item.komoditas.satuan ? `${item.komoditas.satuan}` : 'Satuan'}
-                            {granularityMode === 'merek' && item.respondentCount > 0 ? ` · ${item.respondentCount} entri` : ''}
+                            {item.respondentCount > 0 ? ` · ${item.respondentCount} entri` : ''}
                           </span>
                           {item.komoditas.kategori && (
                             <span className="text-[9.5px] font-semibold bg-slate-100 text-slate-600 border border-slate-200 rounded px-1 py-0.2 truncate max-w-[140px]">
@@ -1214,24 +1117,6 @@ export const AnomaliRekonTable: React.FC<AnomaliRekonTableProps> = ({
                         }
                       >
                         <div>{item.kabupaten.harga2027 > 0 ? formatRupiahNumber(item.kabupaten.harga2027) : '-'}</div>
-                        {!isSewaAlatItem && granularityMode === 'kabupaten' && item.kabupaten.isFilteredProjection && (
-                          <div className="text-[10px] font-sans font-medium text-indigo-700 mt-0.5">
-                            Terfilter
-                          </div>
-                        )}
-                        {!isSewaAlatItem &&
-                          ((granularityMode === 'kabupaten' && !item.kabupaten.isFilteredProjection && comparisonMode === 'all') ||
-                            (granularityMode === 'merek' && item.isSingleBrandKab)) &&
-                          item.kabupaten.nonFinalRespCount > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => onOpenDetail(item.rawKabupaten, item.komoditas, detailMerkParam)}
-                              title={`Ada ${item.kabupaten.nonFinalRespCount} entri non-final 2026 (Webentry / bukan Merek Acuan). Klik untuk melihat detail.`}
-                              className="text-[10px] font-sans font-medium text-amber-700 hover:text-amber-900 hover:underline mt-0.5 cursor-pointer block ml-auto"
-                            >
-                              +{item.kabupaten.nonFinalRespCount} non-final &apos;26
-                            </button>
-                          )}
                         {sewaSt && (
                           sewaSt.total > 0 ? (
                             sewaSt.allPure ? (
@@ -1272,26 +1157,24 @@ export const AnomaliRekonTable: React.FC<AnomaliRekonTableProps> = ({
                       {/* Harga 2026 + Sumber Database ('IKK Rekonda' vs 'IKK Webentry') */}
                       <td className="py-2 px-1 text-right font-mono text-slate-600 tabular-nums">
                         <div>{item.kabupaten.harga2026 > 0 ? formatRupiahNumber(item.kabupaten.harga2026) : '-'}</div>
-                        {granularityMode === 'merek' && (
-                          <div
-                            className={`text-[9.5px] font-sans font-semibold mt-0.5 ${
-                              item.sumber2026 === 'IKK Rekonda'
-                                ? 'text-emerald-700'
-                                : item.sumber2026 === 'IKK Webentry'
-                                ? 'text-sky-700'
-                                : 'text-slate-400'
-                            }`}
-                            title={
-                              item.sumber2026 === 'IKK Rekonda'
-                                ? 'Harga 2026 bersumber dari database responden IKK 2026 (Final/Acuan).'
-                                : item.sumber2026 === 'IKK Webentry'
-                                ? 'Merek tidak masuk acuan final 2026 -> Harga 2026 diambil otomatis dari database IKK Webentry.'
-                                : 'Belum ada data pembanding 2026 untuk merek ini.'
-                            }
-                          >
-                            {item.sumber2026 === 'Tidak Ada' ? "Tanpa '26" : item.sumber2026}
-                          </div>
-                        )}
+                        <div
+                          className={`text-[9.5px] font-sans font-semibold mt-0.5 ${
+                            item.sumber2026 === 'IKK Rekonda'
+                              ? 'text-emerald-700'
+                              : item.sumber2026 === 'IKK Webentry'
+                              ? 'text-sky-700'
+                              : 'text-slate-400'
+                          }`}
+                          title={
+                            item.sumber2026 === 'IKK Rekonda'
+                              ? 'Harga 2026 bersumber dari database responden IKK 2026 (Final/Acuan).'
+                              : item.sumber2026 === 'IKK Webentry'
+                              ? 'Merek tidak masuk acuan final 2026 -> Harga 2026 diambil otomatis dari database IKK Webentry.'
+                              : 'Belum ada data pembanding 2026 untuk merek ini.'
+                          }
+                        >
+                          {item.sumber2026 === 'Tidak Ada' ? "Tanpa '26" : item.sumber2026}
+                        </div>
                       </td>
 
                       {/* Rasio */}
