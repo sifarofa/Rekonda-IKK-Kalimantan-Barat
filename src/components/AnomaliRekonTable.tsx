@@ -20,7 +20,9 @@ import {
   Clock,
   Filter,
   Calculator,
-  Layers
+  Layers,
+  Pencil,
+  X
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import {
@@ -37,10 +39,15 @@ import { formatRupiahNumber, formatRupiahCurrency, formatPercent } from '../util
 import { isSewaAlatKomoditas, getSewaAlatKabStatus } from '../utils/sewaAlatCalculator';
 import {
   ProjectedKabupatenRekon,
-  projectKabupatenByComparisonMode
+  projectKabupatenByComparisonMode,
+  projectKabupatenBrandsForAnomali,
+  Harga2026Source,
+  cleanAutoCatatan
 } from '../utils/rekonComparison';
 import { downloadAnomaliRekonPdf } from '../utils/pdfExport';
 import { KABUPATEN_KALBAR_LIST } from '../data/kabupatenList';
+
+export type AnomaliGranularityMode = 'merek' | 'kabupaten';
 
 interface AnomaliItem {
   id: string;
@@ -48,9 +55,21 @@ interface AnomaliItem {
   komoditas: Komoditas;
   kabupaten: ProjectedKabupatenRekon;
   rawKabupaten: KabupatenRekon;
+  brandKey: string;
+  brandLabel: string;
+  isSingleBrandKab: boolean;
+  isPreservedSummaryRow?: boolean;
+  matchesMerekAcuan: boolean;
+  sumber2026: Harga2026Source;
+  respondentCount: number;
+  statusOrigin: 'brand' | 'inherited_kab' | 'default';
   isCVAnomaly: boolean;
   isRasioAnomaly: boolean;
-  anomalyType: 'Ganda (CV & Rasio)' | 'CV Tinggi (> 20%)' | 'Rasio Ekstrem (< 80% / > 120%)';
+  anomalyType:
+    | 'Ganda (CV & Rasio)'
+    | 'CV Tinggi (> 20%)'
+    | 'Rasio Ekstrem (< 80% / > 120%)'
+    | 'Terkonfirmasi (Gabungan)';
 }
 
 interface AnomaliRekonTableProps {
@@ -60,8 +79,14 @@ interface AnomaliRekonTableProps {
   selectedKomoditas: Komoditas;
   currentUser: UserAuth;
   onOpenAuth: () => void;
-  onUpdateAnomali: (key: string, kabupatenId: string, status: StatusRekon, catatan: string) => void;
-  onOpenDetail: (kab: KabupatenRekon, komoditas: Komoditas) => void;
+  onUpdateAnomali: (
+    key: string,
+    kabupatenId: string,
+    status: StatusRekon,
+    catatan: string,
+    merkKey?: string
+  ) => void;
+  onOpenDetail: (kab: KabupatenRekon, komoditas: Komoditas, initialMerk?: string) => void;
   onOpenLkSewaAlat?: (komKode: string, kabKode: string) => void;
   onChangeTipeSewa?: (dbKey: string, kabKode: string, nextTipe: TipeSewaAlat) => void;
   comparisonMode?: ComparisonMode;
@@ -157,19 +182,21 @@ export const AnomaliRekonTable: React.FC<AnomaliRekonTableProps> = ({
     }
   }, [isKabupatenRole, currentUser.kabupatenKode]);
 
+  // Granularity mode: 'merek' (brand-level CV + IKK Rekonda/Webentry 2026 lookup) vs 'kabupaten' (combined)
+  const [granularityMode, setGranularityMode] = useState<AnomaliGranularityMode>('merek');
+
   // Pagination & Sorting
   const [entriesPerPage, setEntriesPerPage] = useState<number>(25);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [sortField, setSortField] = useState<SortField>('komoditasKode');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
 
-  // Editing state for catatan & status
-  const [editingRows, setEditingRows] = useState<
-    Record<string, { status: StatusRekon; catatan: string }>
-  >({});
+  // Inline editing state for catatan
+  const [editingNoteRowId, setEditingNoteRowId] = useState<string | null>(null);
+  const [editingNoteText, setEditingNoteText] = useState<string>('');
   const [savedRowId, setSavedRowId] = useState<string | null>(null);
 
-  // Gather ALL anomalies across ALL commodities in the database (using ComparisonMode projection)
+  // Gather ALL anomalies across ALL commodities in the database
   const allAnomalies = useMemo(() => {
     const list: AnomaliItem[] = [];
 
@@ -178,35 +205,89 @@ export const AnomaliRekonTable: React.FC<AnomaliRekonTableProps> = ({
       const kabList = database[dbKey] || [];
 
       kabList.forEach((rawKab) => {
-        const kab = projectKabupatenByComparisonMode(rawKab, kom.kode, comparisonMode);
-        const isCV = kab.harga2027 > 0 && kab.koefisienVariasi > 20;
-        const isRasio = kab.harga2027 > 0 && kab.harga2026 > 0 && (kab.rasio > 120 || kab.rasio < 80);
-        const hasExplicitStatus = kab.statusRekon === 'rekon_selesai';
+        if (granularityMode === 'merek') {
+          const brandProjections = projectKabupatenBrandsForAnomali(
+            rawKab,
+            kom.kode,
+            comparisonMode
+          );
 
-        if (isCV || isRasio || hasExplicitStatus) {
-          let anomalyType: AnomaliItem['anomalyType'] = 'CV Tinggi (> 20%)';
-          if (isCV && isRasio) {
-            anomalyType = 'Ganda (CV & Rasio)';
-          } else if (isRasio) {
-            anomalyType = 'Rasio Ekstrem (< 80% / > 120%)';
-          }
+          brandProjections.forEach((bp) => {
+            let anomalyType: AnomaliItem['anomalyType'] = 'CV Tinggi (> 20%)';
+            if (bp.isPreservedSummaryRow) {
+              anomalyType = 'Terkonfirmasi (Gabungan)';
+            } else if (bp.isCVAnomaly && bp.isRasioAnomaly) {
+              anomalyType = 'Ganda (CV & Rasio)';
+            } else if (bp.isRasioAnomaly) {
+              anomalyType = 'Rasio Ekstrem (< 80% / > 120%)';
+            } else if (!bp.isCVAnomaly && !bp.isRasioAnomaly) {
+              anomalyType = 'Terkonfirmasi (Gabungan)';
+            }
 
-          list.push({
-            id: `${kom.kode}_${kab.kode}`,
-            dbKey,
-            komoditas: kom,
-            kabupaten: kab,
-            rawKabupaten: rawKab,
-            isCVAnomaly: isCV,
-            isRasioAnomaly: isRasio,
-            anomalyType
+            list.push({
+              id: `${kom.kode}_${rawKab.kode}__${bp.brandKey}`,
+              dbKey,
+              komoditas: kom,
+              kabupaten: bp.kabupaten,
+              rawKabupaten: rawKab,
+              brandKey: bp.brandKey,
+              brandLabel: bp.brandLabel,
+              isSingleBrandKab: bp.isSingleBrandKab,
+              isPreservedSummaryRow: bp.isPreservedSummaryRow,
+              matchesMerekAcuan: bp.matchesMerekAcuan,
+              sumber2026: bp.sumber2026,
+              respondentCount: bp.respondentCount,
+              statusOrigin: bp.statusOrigin,
+              isCVAnomaly: bp.isCVAnomaly,
+              isRasioAnomaly: bp.isRasioAnomaly,
+              anomalyType
+            });
           });
+        } else {
+          const kab = projectKabupatenByComparisonMode(rawKab, kom.kode, comparisonMode);
+          const isCV = kab.harga2027 > 0 && kab.koefisienVariasi > 20;
+          const isRasio =
+            kab.harga2027 > 0 && kab.harga2026 > 0 && (kab.rasio > 120 || kab.rasio < 80);
+          const hasExplicitStatus = kab.statusRekon === 'rekon_selesai';
+
+          if (isCV || isRasio || hasExplicitStatus) {
+            let anomalyType: AnomaliItem['anomalyType'] = 'CV Tinggi (> 20%)';
+            if (isCV && isRasio) {
+              anomalyType = 'Ganda (CV & Rasio)';
+            } else if (isRasio) {
+              anomalyType = 'Rasio Ekstrem (< 80% / > 120%)';
+            }
+
+            const cleanedCatatan = cleanAutoCatatan(kab.catatan);
+
+            list.push({
+              id: `${kom.kode}_${kab.kode}`,
+              dbKey,
+              komoditas: kom,
+              kabupaten: {
+                ...kab,
+                catatan: cleanedCatatan
+              },
+              rawKabupaten: rawKab,
+              brandKey: '__ALL__',
+              brandLabel: kab.namaKualitas && kab.namaKualitas !== '-' ? kab.namaKualitas : 'Gabungan',
+              isSingleBrandKab: true,
+              matchesMerekAcuan: true,
+              sumber2026: kab.harga2026 > 0 ? 'IKK Rekonda' : 'Tidak Ada',
+              respondentCount: rawKab.respondents?.length || 0,
+              statusOrigin:
+                kab.statusRekon === 'rekon_selesai' || cleanedCatatan !== '' ? 'inherited_kab' : 'default',
+              isCVAnomaly: isCV,
+              isRasioAnomaly: isRasio,
+              anomalyType
+            });
+          }
         }
       });
     });
 
     return list;
-  }, [database, komoditasList, provinsi.kode, comparisonMode]);
+  }, [database, komoditasList, provinsi.kode, comparisonMode, granularityMode]);
 
   // Total anomalies across Kalbar
   const totalAnomaliesCount = allAnomalies.length;
@@ -289,6 +370,8 @@ export const AnomaliRekonTable: React.FC<AnomaliRekonTableProps> = ({
         (item) =>
           item.komoditas.nama.toLowerCase().includes(q) ||
           item.komoditas.kode.includes(q) ||
+          item.brandLabel.toLowerCase().includes(q) ||
+          item.sumber2026.toLowerCase().includes(q) ||
           (item.komoditas.kategori || '').toLowerCase().includes(q) ||
           item.kabupaten.nama.toLowerCase().includes(q) ||
           item.kabupaten.kode.includes(q) ||
@@ -351,10 +434,17 @@ export const AnomaliRekonTable: React.FC<AnomaliRekonTableProps> = ({
           bVal = b.komoditas.kode;
       }
 
+      let primary = 0;
       if (typeof aVal === 'string') {
-        return sortDir === 'asc' ? aVal.localeCompare(bVal) : bVal.localeCompare(aVal);
+        primary = sortDir === 'asc' ? aVal.localeCompare(bVal) : bVal.localeCompare(aVal);
+      } else {
+        primary = sortDir === 'asc' ? aVal - bVal : bVal - aVal;
       }
-      return sortDir === 'asc' ? aVal - bVal : bVal - aVal;
+
+      if (primary !== 0) return primary;
+      const kabDiff = (Number(a.kabupaten.kode) || 0) - (Number(b.kabupaten.kode) || 0);
+      if (kabDiff !== 0) return kabDiff;
+      return a.brandLabel.localeCompare(b.brandLabel);
     });
 
     return result;
@@ -400,17 +490,6 @@ export const AnomaliRekonTable: React.FC<AnomaliRekonTableProps> = ({
     );
   };
 
-  // Field change handler for Status & Catatan
-  const handleFieldChange = (rowKey: string, field: 'status' | 'catatan', val: string) => {
-    setEditingRows((prev) => ({
-      ...prev,
-      [rowKey]: {
-        status: field === 'status' ? (val as StatusRekon) : prev[rowKey]?.status || 'belum_rekon',
-        catatan: field === 'catatan' ? val : prev[rowKey]?.catatan || ''
-      }
-    }));
-  };
-
   // Check if a row can be edited by current user
   const canEditRow = (kabKode: string) => {
     if (!currentUser.isLoggedIn) return false;
@@ -419,37 +498,36 @@ export const AnomaliRekonTable: React.FC<AnomaliRekonTableProps> = ({
     return false;
   };
 
-  // Save changes to single anomaly row
-  const handleSaveRow = (item: AnomaliItem) => {
+  const getItemMerkArg = (item: AnomaliItem): string | undefined =>
+    granularityMode === 'merek' &&
+    !item.isPreservedSummaryRow &&
+    item.brandKey !== '__ALL__' &&
+    item.brandKey !== '__PRESERVED__'
+      ? item.brandKey
+      : undefined;
+
+  const handleSaveInlineNote = (item: AnomaliItem) => {
     if (!currentUser.isLoggedIn) {
       onOpenAuth();
       return;
     }
-
     if (!canEditRow(item.kabupaten.kode)) {
-      alert(`Akses ditolak: Anda hanya berhak mengubah data wilayah Anda sendiri ([${currentUser.kabupatenKode}] ${currentUser.kabupatenNama}).`);
       return;
     }
-
-    const rawCatatan = (item.kabupaten.catatan || '').trim();
-    const isAutoText =
-      rawCatatan.includes('Variasi harga antar') ||
-      rawCatatan.includes('Perubahan harga antar') ||
-      rawCatatan.includes('Perlu verifikasi') ||
-      rawCatatan.includes('terjustifikasi faktor') ||
-      rawCatatan.includes('Harga stabil') ||
-      rawCatatan.includes('Perubahan harga signifikan');
-
-    const initialCatatan = isAutoText ? '' : rawCatatan;
-
-    const currentEdit = editingRows[item.id] || {
-      status: item.kabupaten.statusRekon,
-      catatan: initialCatatan
-    };
-
-    onUpdateAnomali(item.dbKey, item.kabupaten.id || item.kabupaten.kode, currentEdit.status, currentEdit.catatan);
+    const statusToKeep: StatusRekon =
+      item.kabupaten.statusRekon === 'rekon_selesai' || item.kabupaten.isVerified
+        ? 'rekon_selesai'
+        : 'belum_rekon';
+    onUpdateAnomali(
+      item.dbKey,
+      item.kabupaten.id || item.kabupaten.kode,
+      statusToKeep,
+      editingNoteText.trim(),
+      getItemMerkArg(item)
+    );
+    setEditingNoteRowId(null);
     setSavedRowId(item.id);
-    setTimeout(() => setSavedRowId(null), 2500);
+    setTimeout(() => setSavedRowId(null), 2000);
   };
 
   // Export filtered anomalies to Excel
@@ -459,11 +537,14 @@ export const AnomaliRekonTable: React.FC<AnomaliRekonTableProps> = ({
       'Jenis Kuesioner': item.komoditas.kategori || '-',
       'Kode Komoditas': item.komoditas.kode,
       'Nama Komoditas / Kualitas': item.komoditas.nama,
+      'Merek / Kualitas Spesifik': item.brandLabel,
       'Satuan': item.komoditas.satuan,
       'Kode Kab': item.kabupaten.kode,
       'Kabupaten / Kota': item.kabupaten.nama,
+      'Jml Entri': item.respondentCount,
       'Harga 2027 (Rp)': item.kabupaten.harga2027,
       'Harga 2026 (Rp)': item.kabupaten.harga2026,
+      'Sumber Harga 2026': item.sumber2026,
       'Rasio (%)': item.kabupaten.rasio,
       'CV (%)': item.kabupaten.koefisienVariasi,
       'Merek Acuan 2026': (item.kabupaten.activeMerekAcuan || []).join(', '),
@@ -491,13 +572,15 @@ export const AnomaliRekonTable: React.FC<AnomaliRekonTableProps> = ({
   const handlePrint = () => {
     downloadAnomaliRekonPdf({
       title: isKabupatenRole
-        ? `Daftar Anomali Harga: [${currentUser.kabupatenKode}] ${currentUser.kabupatenNama || ''}`
-        : 'Daftar Anomali CV & Rasio REKONDA 2026/2027',
+        ? `Daftar Anomali Harga (${granularityMode === 'merek' ? 'Level Merek' : 'Gabungan'}): [${currentUser.kabupatenKode}] ${currentUser.kabupatenNama || ''}`
+        : `Daftar Anomali CV & Rasio (${granularityMode === 'merek' ? 'Level Merek' : 'Gabungan'}) REKONDA 2026/2027`,
       subtitle: `[${provinsi.kode}] ${provinsi.nama}`,
       rows: filteredAndSortedData.map((item, idx) => ({
         no: idx + 1,
         komoditasKode: item.komoditas.kode,
         komoditasNama: item.komoditas.nama,
+        merek: granularityMode === 'merek' ? item.brandLabel : undefined,
+        sumber2026: granularityMode === 'merek' ? item.sumber2026 : undefined,
         kabKode: item.kabupaten.kode,
         kabNama: item.kabupaten.nama,
         harga2027: item.kabupaten.harga2027,
@@ -668,13 +751,34 @@ export const AnomaliRekonTable: React.FC<AnomaliRekonTableProps> = ({
                 </span>
               </h2>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                {isKabupatenRole
-                  ? 'Menampilkan anomali Koefisien Variasi (> 20%) dan Rasio harga (< 80% / > 120%) khusus untuk wilayah Anda.'
+                {granularityMode === 'merek'
+                  ? 'Evaluasi s/d Level Merek: CV dihitung khusus sesama merek · Harga 2026 mengambil IKK Responden 2026 (jika merek sesuai) atau IKK Webentry (fallback) · Konfirmasi Kab/Kota tetap terjaga.'
+                  : isKabupatenRole
+                  ? 'Menampilkan anomali Koefisien Variasi (> 20%) dan Rasio harga (< 80% / > 120%) gabungan wilayah Anda.'
                   : 'Menampilkan seluruh kabupaten/kota yang mengalami anomali Koefisien Variasi (> 20%) dan Rasio perbandingan harga (< 80% / > 120%) lintas 89 komoditas.'}
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <div
+                className="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-300 rounded-md px-2 py-1 text-xs"
+                title="Pilih rincian evaluasi anomali: Per Merek (menghindari lonjakan CV akibat beda merek pabrikan) atau Gabungan Kab/Kota."
+              >
+                <Filter className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                <select
+                  value={granularityMode}
+                  onChange={(e) => {
+                    setGranularityMode(e.target.value as AnomaliGranularityMode);
+                    setEditingNoteRowId(null);
+                    setCurrentPage(1);
+                  }}
+                  className="bg-transparent font-bold text-slate-800 focus:outline-none cursor-pointer"
+                >
+                  <option value="merek">Level: Per Merek (CV Spesifik)</option>
+                  <option value="kabupaten">Level: Per Kab/Kota (Gabungan)</option>
+                </select>
+              </div>
+
               {onChangeComparisonMode && (
                 <div
                   className="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-300 rounded-md px-2 py-1 text-xs"
@@ -968,28 +1072,24 @@ export const AnomaliRekonTable: React.FC<AnomaliRekonTableProps> = ({
               ) : (
                 currentRows.map((item, idx) => {
                   const globalIdx = startIndex + idx + 1;
-                  const rawCatatan = (item.kabupaten.catatan || '').trim();
-                  const isAutoText =
-                    rawCatatan.includes('Variasi harga antar') ||
-                    rawCatatan.includes('Perubahan harga antar') ||
-                    rawCatatan.includes('Perlu verifikasi') ||
-                    rawCatatan.includes('terjustifikasi faktor') ||
-                    rawCatatan.includes('Harga stabil') ||
-                    rawCatatan.includes('Perubahan harga signifikan');
-
-                  const displayCatatan = isAutoText ? '' : rawCatatan;
-
-                  const currentEdit = editingRows[item.id] || {
-                    status: item.kabupaten.statusRekon || 'belum_rekon',
-                    catatan: displayCatatan
-                  };
+                  const displayCatatan = cleanAutoCatatan(item.kabupaten.catatan);
 
                   const isSaved = savedRowId === item.id;
+                  const isEditingThisNote = editingNoteRowId === item.id;
                   const isHighCV = item.kabupaten.harga2027 > 0 && item.kabupaten.koefisienVariasi > 20;
                   const isExtremeRasio = item.kabupaten.harga2027 > 0 && item.kabupaten.harga2026 > 0 && (item.kabupaten.rasio > 120 || item.kabupaten.rasio < 80);
                   const userCanEdit = canEditRow(item.kabupaten.kode);
                   const isSewaAlatItem = isSewaAlatKomoditas(item.komoditas.kode);
                   const sewaSt = isSewaAlatItem ? getSewaAlatKabStatus(item.kabupaten) : null;
+                  const merkArg = getItemMerkArg(item);
+                  const detailMerkParam =
+                    granularityMode === 'merek' &&
+                    !item.isSingleBrandKab &&
+                    !item.isPreservedSummaryRow &&
+                    item.brandKey !== '__ALL__' &&
+                    item.brandKey !== 'TANPA MEREK'
+                      ? item.brandLabel
+                      : undefined;
 
                   return (
                     <tr
@@ -1003,18 +1103,36 @@ export const AnomaliRekonTable: React.FC<AnomaliRekonTableProps> = ({
                         {globalIdx}
                       </td>
 
-                      {/* Komoditas / Kualitas */}
+                      {/* Komoditas / Kualitas + Brand */}
                       <td className="py-2 px-2">
                         <div className="truncate" title={`[${item.komoditas.kode}] ${item.komoditas.nama}`}>
                           <span className="font-mono text-slate-400 text-[10px]">[{item.komoditas.kode}]</span>{' '}
                           <span className="font-bold text-slate-900">{item.komoditas.nama}</span>
                         </div>
+                        {granularityMode === 'merek' && (!item.isSingleBrandKab || item.isPreservedSummaryRow) && (
+                          <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[10.5px]">
+                            <span
+                              className="font-bold text-indigo-800 truncate max-w-[205px]"
+                              title={`Merek: ${item.brandLabel} (${item.respondentCount} entri)`}
+                            >
+                              Merek: {item.brandLabel}
+                            </span>
+                            {item.matchesMerekAcuan &&
+                              (item.kabupaten.activeMerekAcuan?.length || 0) > 0 &&
+                              !item.isPreservedSummaryRow && (
+                                <span className="text-[9px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-1">
+                                  Acuan &apos;26
+                                </span>
+                              )}
+                          </div>
+                        )}
                         <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
                           <span className="text-[10px] text-slate-500 font-mono">
                             {item.komoditas.satuan ? `${item.komoditas.satuan}` : 'Satuan'}
+                            {granularityMode === 'merek' && item.respondentCount > 0 ? ` · ${item.respondentCount} entri` : ''}
                           </span>
                           {item.komoditas.kategori && (
-                            <span className="text-[9.5px] font-semibold bg-slate-100 text-slate-600 border border-slate-200 rounded px-1 py-0.2 truncate max-w-[165px]">
+                            <span className="text-[9.5px] font-semibold bg-slate-100 text-slate-600 border border-slate-200 rounded px-1 py-0.2 truncate max-w-[140px]">
                               {item.komoditas.kategori}
                             </span>
                           )}
@@ -1046,7 +1164,7 @@ export const AnomaliRekonTable: React.FC<AnomaliRekonTableProps> = ({
                               {sewaSt.total > 0 && (
                                 <button
                                   type="button"
-                                  onClick={() => onOpenDetail(item.rawKabupaten, item.komoditas)}
+                                  onClick={() => onOpenDetail(item.rawKabupaten, item.komoditas, detailMerkParam)}
                                   title={`Konfirmasi per responden (${sewaSt.pureCount}/${sewaSt.total} responden sudah murni)`}
                                   className={`text-[9px] font-mono font-bold px-1 py-0.2 rounded border cursor-pointer transition-colors ${
                                     sewaSt.allPure
@@ -1096,21 +1214,24 @@ export const AnomaliRekonTable: React.FC<AnomaliRekonTableProps> = ({
                         }
                       >
                         <div>{item.kabupaten.harga2027 > 0 ? formatRupiahNumber(item.kabupaten.harga2027) : '-'}</div>
-                        {!isSewaAlatItem && item.kabupaten.isFilteredProjection && (
+                        {!isSewaAlatItem && granularityMode === 'kabupaten' && item.kabupaten.isFilteredProjection && (
                           <div className="text-[10px] font-sans font-medium text-indigo-700 mt-0.5">
                             Terfilter
                           </div>
                         )}
-                        {!isSewaAlatItem && !item.kabupaten.isFilteredProjection && comparisonMode === 'all' && item.kabupaten.nonFinalRespCount > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenDetail(item.rawKabupaten, item.komoditas)}
-                            title={`Ada ${item.kabupaten.nonFinalRespCount} entri non-final 2026 (Webentry / bukan Merek Acuan). Klik untuk melihat detail.`}
-                            className="text-[10px] font-sans font-medium text-amber-700 hover:text-amber-900 hover:underline mt-0.5 cursor-pointer block ml-auto"
-                          >
-                            +{item.kabupaten.nonFinalRespCount} non-final '26
-                          </button>
-                        )}
+                        {!isSewaAlatItem &&
+                          ((granularityMode === 'kabupaten' && !item.kabupaten.isFilteredProjection && comparisonMode === 'all') ||
+                            (granularityMode === 'merek' && item.isSingleBrandKab)) &&
+                          item.kabupaten.nonFinalRespCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenDetail(item.rawKabupaten, item.komoditas, detailMerkParam)}
+                              title={`Ada ${item.kabupaten.nonFinalRespCount} entri non-final 2026 (Webentry / bukan Merek Acuan). Klik untuk melihat detail.`}
+                              className="text-[10px] font-sans font-medium text-amber-700 hover:text-amber-900 hover:underline mt-0.5 cursor-pointer block ml-auto"
+                            >
+                              +{item.kabupaten.nonFinalRespCount} non-final &apos;26
+                            </button>
+                          )}
                         {sewaSt && (
                           sewaSt.total > 0 ? (
                             sewaSt.allPure ? (
@@ -1148,9 +1269,29 @@ export const AnomaliRekonTable: React.FC<AnomaliRekonTableProps> = ({
                         )}
                       </td>
 
-                      {/* Harga 2026 */}
+                      {/* Harga 2026 + Sumber Database ('IKK Rekonda' vs 'IKK Webentry') */}
                       <td className="py-2 px-1 text-right font-mono text-slate-600 tabular-nums">
-                        {item.kabupaten.harga2026 > 0 ? formatRupiahNumber(item.kabupaten.harga2026) : '-'}
+                        <div>{item.kabupaten.harga2026 > 0 ? formatRupiahNumber(item.kabupaten.harga2026) : '-'}</div>
+                        {granularityMode === 'merek' && (
+                          <div
+                            className={`text-[9.5px] font-sans font-semibold mt-0.5 ${
+                              item.sumber2026 === 'IKK Rekonda'
+                                ? 'text-emerald-700'
+                                : item.sumber2026 === 'IKK Webentry'
+                                ? 'text-sky-700'
+                                : 'text-slate-400'
+                            }`}
+                            title={
+                              item.sumber2026 === 'IKK Rekonda'
+                                ? 'Harga 2026 bersumber dari database responden IKK 2026 (Final/Acuan).'
+                                : item.sumber2026 === 'IKK Webentry'
+                                ? 'Merek tidak masuk acuan final 2026 -> Harga 2026 diambil otomatis dari database IKK Webentry.'
+                                : 'Belum ada data pembanding 2026 untuk merek ini.'
+                            }
+                          >
+                            {item.sumber2026 === 'Tidak Ada' ? "Tanpa '26" : item.sumber2026}
+                          </div>
+                        )}
                       </td>
 
                       {/* Rasio */}
@@ -1196,7 +1337,15 @@ export const AnomaliRekonTable: React.FC<AnomaliRekonTableProps> = ({
                           value={item.kabupaten.statusRekon === 'rekon_selesai' || item.kabupaten.isVerified ? 'rekon_selesai' : 'belum_rekon'}
                           onChange={(e) => {
                             const newStatus = e.target.value as StatusRekon;
-                            onUpdateAnomali(item.dbKey, item.kabupaten.id || item.kabupaten.kode, newStatus, item.kabupaten.catatan || '');
+                            onUpdateAnomali(
+                              item.dbKey,
+                              item.kabupaten.id || item.kabupaten.kode,
+                              newStatus,
+                              displayCatatan,
+                              merkArg
+                            );
+                            setSavedRowId(item.id);
+                            setTimeout(() => setSavedRowId(null), 1800);
                           }}
                           className={`w-full text-[10px] font-bold rounded px-1.5 py-1 border transition-colors ${
                             !userCanEdit
@@ -1211,20 +1360,86 @@ export const AnomaliRekonTable: React.FC<AnomaliRekonTableProps> = ({
                           <option value="belum_rekon">Belum Rekon</option>
                           <option value="rekon_selesai">Rekon Selesai</option>
                         </select>
+                        {item.isPreservedSummaryRow ? (
+                          <div className="text-[9px] text-emerald-700 font-medium mt-0.5">
+                            Terkonf. (Gabungan)
+                          </div>
+                        ) : item.statusOrigin === 'inherited_kab' &&
+                          (item.kabupaten.statusRekon === 'rekon_selesai' || item.kabupaten.isVerified) ? (
+                          <div className="text-[9px] text-emerald-700 font-medium mt-0.5">
+                            Konf. Kab/Kota
+                          </div>
+                        ) : isSaved ? (
+                          <div className="text-[9px] text-sky-700 font-bold mt-0.5">
+                            Tersimpan
+                          </div>
+                        ) : null}
                       </td>
 
-                      {/* Catatan Lapangan & Rekon (Terintegrasi dari Detail Rekonda) */}
+                      {/* Catatan & Justifikasi (Inline Editable per Merek / Kab) */}
                       <td className="py-1 px-2 text-left">
-                        <span
-                          className="text-[10px] text-slate-700 truncate max-w-[150px] sm:max-w-[200px] block"
-                          title={displayCatatan ? displayCatatan : 'Belum ada catatan dari Detail Rekonda'}
-                        >
-                          {displayCatatan ? (
-                            displayCatatan
-                          ) : (
-                            <span className="text-slate-400 italic">-</span>
-                          )}
-                        </span>
+                        {isEditingThisNote ? (
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="text"
+                              value={editingNoteText}
+                              onChange={(e) => setEditingNoteText(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleSaveInlineNote(item);
+                                } else if (e.key === 'Escape') {
+                                  setEditingNoteRowId(null);
+                                }
+                              }}
+                              placeholder="Tulis catatan merek..."
+                              autoFocus
+                              className="w-full min-w-[95px] bg-white border border-sky-400 rounded px-1.5 py-0.5 text-[10px] text-slate-800 focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleSaveInlineNote(item)}
+                              title="Simpan catatan"
+                              className="p-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white shrink-0 cursor-pointer"
+                            >
+                              <Check className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingNoteRowId(null)}
+                              title="Batal"
+                              className="p-1 rounded bg-slate-200 hover:bg-slate-300 text-slate-700 shrink-0 cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-between gap-1 group">
+                            <span
+                              className="text-[10px] text-slate-700 truncate max-w-[130px] sm:max-w-[165px] block"
+                              title={displayCatatan ? displayCatatan : 'Belum ada catatan'}
+                            >
+                              {displayCatatan ? (
+                                displayCatatan
+                              ) : (
+                                <span className="text-slate-400 italic">-</span>
+                              )}
+                            </span>
+                            {userCanEdit && !item.isPreservedSummaryRow && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingNoteRowId(item.id);
+                                  setEditingNoteText(displayCatatan);
+                                }}
+                                title="Edit catatan baris ini"
+                                className="p-1 rounded text-slate-400 hover:text-amber-700 hover:bg-amber-50 shrink-0 cursor-pointer transition-colors"
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </td>
 
                       {/* Aksi / View Detail + LK Sewa Alat (Khusus Admin Provinsi) */}
@@ -1242,8 +1457,12 @@ export const AnomaliRekonTable: React.FC<AnomaliRekonTableProps> = ({
                           )}
                           <button
                             type="button"
-                            onClick={() => onOpenDetail(item.rawKabupaten, item.komoditas)}
-                            title="Lihat Detail Responden & Rekon"
+                            onClick={() => onOpenDetail(item.rawKabupaten, item.komoditas, detailMerkParam)}
+                            title={
+                              detailMerkParam
+                                ? `Lihat Detail Responden (Filter Merek: ${detailMerkParam})`
+                                : 'Lihat Detail Responden & Rekon'
+                            }
                             className="p-1.5 rounded-md text-sky-700 hover:text-sky-800 bg-sky-50 hover:bg-sky-100 border border-sky-200 transition-colors cursor-pointer inline-flex items-center justify-center shadow-2xs"
                           >
                             <Eye className="w-3.5 h-3.5" />

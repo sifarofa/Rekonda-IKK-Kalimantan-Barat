@@ -433,6 +433,8 @@ export function downloadAnomaliRekonPdf(params: {
     no: number;
     komoditasKode: string;
     komoditasNama: string;
+    merek?: string;
+    sumber2026?: string;
     kabKode: string;
     kabNama: string;
     harga2027: number;
@@ -457,12 +459,20 @@ export function downloadAnomaliRekonPdf(params: {
   doc.setTextColor(71, 85, 105);
   doc.text(`${subtitle}   |   Total Anomali: ${rows.length} baris`, marginX, 18.5);
 
+  const hasBrandCol = rows.some((r) => Boolean(r.merek));
+
   const body = rows.map((r) => [
     String(r.no),
-    `[${r.komoditasKode}] ${r.komoditasNama}`,
+    hasBrandCol && r.merek
+      ? `[${r.komoditasKode}] ${r.komoditasNama}\nMerek: ${r.merek}`
+      : `[${r.komoditasKode}] ${r.komoditasNama}`,
     `[${r.kabKode}] ${r.kabNama}`,
     r.harga2027 > 0 ? formatRupiahNumber(r.harga2027) : '-',
-    r.harga2026 > 0 ? formatRupiahNumber(r.harga2026) : '-',
+    r.harga2026 > 0
+      ? r.sumber2026
+        ? `${formatRupiahNumber(r.harga2026)}\n(${r.sumber2026})`
+        : formatRupiahNumber(r.harga2026)
+      : '-',
     r.harga2027 > 0 && r.harga2026 > 0 ? `${formatPercent(r.rasio)}%` : '-',
     r.harga2027 > 0 ? `${formatPercent(r.cv)}%` : '-',
     r.status === 'rekon_selesai' ? 'Rekon Selesai' : 'Belum Rekon',
@@ -474,7 +484,7 @@ export function downloadAnomaliRekonPdf(params: {
     margin: { left: marginX, right: marginX },
     head: [[
       'No',
-      'Komoditas / Kualitas Rekon',
+      hasBrandCol ? 'Komoditas / Merek Rekon' : 'Komoditas / Kualitas Rekon',
       'Kabupaten / Kota',
       'Harga 2027',
       'Harga 2026',

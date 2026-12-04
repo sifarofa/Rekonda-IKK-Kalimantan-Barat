@@ -33,13 +33,19 @@ import {
   LkSewaAlatData,
   RekondaGlobalSettings,
   DEFAULT_GLOBAL_SETTINGS,
-  ComparisonMode
+  ComparisonMode,
+  MerekRekonStatusEntry
 } from './types/rekonda';
 import { AppDocument } from './types/documents';
 import { RegisteredAdmin } from './types/userAdmin';
 import { calculateStats, getDominantBrand, formatRupiahNumber } from './utils/formatters';
 import { getSewaAlatKabStatus, isSewaAlatKomoditas } from './utils/sewaAlatCalculator';
-import { projectKabupatenByComparisonMode } from './utils/rekonComparison';
+import {
+  cleanAutoCatatan,
+  getDistinctBrandKeys,
+  projectKabupatenBrandsForAnomali,
+  projectKabupatenByComparisonMode
+} from './utils/rekonComparison';
 import {
   exportCurrentTableToExcel,
   exportSeluruhRespondenToExcel,
@@ -325,6 +331,7 @@ export default function App() {
   // Selected for interactions
   const [selectedKabupatenId, setSelectedKabupatenId] = useState<string | null>(null);
   const [detailModalKab, setDetailModalKab] = useState<KabupatenRekon | null>(null);
+  const [detailModalInitialMerk, setDetailModalInitialMerk] = useState<string | null>(null);
   const [noteModalKab, setNoteModalKab] = useState<KabupatenRekon | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -933,12 +940,13 @@ export default function App() {
     }).catch(() => {});
   };
 
-  // Update Anomali Row with single Catatan field across any commodity key
+  // Update Anomali Row (supports both Kab/Kota level & Brand/Merek level without losing prior Kab/Kota confirmations)
   const handleUpdateAnomali = (
     targetKey: string,
     kabupatenId: string,
     status: StatusRekon,
-    catatan: string
+    catatan: string,
+    merkKey?: string
   ) => {
     const isProvinsiAdmin = currentUser.isOwner || currentUser.role === 'pemilik';
     if (!isProvinsiAdmin && (globalSettings.isRekonLocked || !globalSettings.allowKabKotaEditAnomali)) {
@@ -951,12 +959,85 @@ export default function App() {
       const list = [...(prev[targetKey] || [])];
       const idx = list.findIndex((k) => k.id === kabupatenId || k.kode === kabupatenId);
       if (idx >= 0) {
-        updatedRecord = {
-          ...list[idx],
-          statusRekon: status,
-          catatan,
-          isVerified: status === 'rekon_selesai'
-        };
+        const existing = list[idx];
+        const komKode = targetKey.split('_')[1] || '';
+
+        if (!merkKey) {
+          updatedRecord = {
+            ...existing,
+            statusRekon: status,
+            catatan,
+            isVerified: status === 'rekon_selesai'
+          };
+        } else {
+          const distinctBrands = getDistinctBrandKeys(existing.respondents || []);
+          const prevParentStatus: StatusRekon =
+            existing.statusRekon === 'rekon_selesai' || existing.isVerified
+              ? 'rekon_selesai'
+              : 'belum_rekon';
+          const prevParentCatatan = cleanAutoCatatan(existing.catatan);
+          const nowIso = new Date().toISOString();
+
+          const nextMerekMap: Record<string, MerekRekonStatusEntry> = {
+            ...(existing.merekRekonStatus || {})
+          };
+
+          // Preserve sibling brands' inherited Kab/Kota confirmation before changing one brand
+          for (const b of distinctBrands) {
+            if (!nextMerekMap[b]) {
+              nextMerekMap[b] = {
+                statusRekon: prevParentStatus,
+                catatan: prevParentCatatan,
+                isVerified: prevParentStatus === 'rekon_selesai'
+              };
+            }
+          }
+
+          nextMerekMap[merkKey] = {
+            statusRekon: status,
+            catatan,
+            isVerified: status === 'rekon_selesai',
+            updatedAt: nowIso
+          };
+
+          if (distinctBrands.length <= 1) {
+            updatedRecord = {
+              ...existing,
+              statusRekon: status,
+              catatan,
+              isVerified: status === 'rekon_selesai',
+              merekRekonStatus: nextMerekMap
+            };
+          } else {
+            const candidate: KabupatenRekon = {
+              ...existing,
+              merekRekonStatus: nextMerekMap
+            };
+            const projectedBrands = projectKabupatenBrandsForAnomali(
+              candidate,
+              komKode,
+              comparisonMode
+            );
+            const allResolved =
+              projectedBrands.length > 0 &&
+              projectedBrands.every(
+                (bp) => bp.kabupaten.statusRekon === 'rekon_selesai' || bp.kabupaten.isVerified
+              );
+
+            let nextParentCatatan = prevParentCatatan;
+            if (!nextParentCatatan && catatan.trim()) {
+              nextParentCatatan = `[${merkKey}] ${catatan.trim()}`;
+            }
+
+            updatedRecord = {
+              ...candidate,
+              statusRekon: allResolved ? 'rekon_selesai' : 'belum_rekon',
+              isVerified: allResolved,
+              catatan: nextParentCatatan
+            };
+          }
+        }
+
         list[idx] = updatedRecord;
       }
       const nextDb = { ...prev, [targetKey]: list };
@@ -973,15 +1054,20 @@ export default function App() {
         body: JSON.stringify({
           key: targetKey,
           kabupatenId,
-          statusRekon: status,
-          catatan
+          statusRekon: updatedRecord?.statusRekon || status,
+          catatan: updatedRecord?.catatan || catatan,
+          merkKey
         })
       }).catch(() => {});
 
       return nextDb;
     });
 
-    showToast(`Status Rekon & Catatan berhasil diperbarui & disinkronkan ke cloud.`);
+    showToast(
+      merkKey
+        ? `Status & Catatan merek [${merkKey}] tersimpan & disinkronkan ke cloud.`
+        : `Status Rekon & Catatan berhasil diperbarui & disinkronkan ke cloud.`
+    );
   };
 
   // Open LK Penghitungan Sewa Alat Modal (Admin Provinsi ONLY)
@@ -1692,6 +1778,7 @@ export default function App() {
               onOpenDetail={(item) => {
                 const rawItem =
                   currentKabupatenData.find((k) => k.id === item.id || k.kode === item.kode) || item;
+                setDetailModalInitialMerk(null);
                 setDetailModalKab(rawItem);
                 setSelectedKabupatenId(rawItem.id);
               }}
@@ -1722,6 +1809,7 @@ export default function App() {
               onSelectKabupaten={(item) => {
                 const rawItem =
                   currentKabupatenData.find((k) => k.id === item.id || k.kode === item.kode) || item;
+                setDetailModalInitialMerk(null);
                 setSelectedKabupatenId(rawItem.id);
                 setDetailModalKab(rawItem);
               }}
@@ -1745,9 +1833,10 @@ export default function App() {
             onChangeTipeSewa={(targetDbKey, kabKode, nextTipe) =>
               handleChangeTipeSewa(targetDbKey, kabKode, null, nextTipe)
             }
-            onOpenDetail={(kab, kom) => {
+            onOpenDetail={(kab, kom, initialMerk) => {
               const idx = komoditasList.findIndex((k) => k.kode === kom.kode);
               if (idx >= 0) setKomoditasIndex(idx);
+              setDetailModalInitialMerk(initialMerk || null);
               setDetailModalKab(kab);
               setSelectedKabupatenId(kab.id);
             }}
@@ -1808,7 +1897,10 @@ export default function App() {
       {activeDetailKab && (
         <DetailModal
           isOpen={Boolean(activeDetailKab)}
-          onClose={() => setDetailModalKab(null)}
+          onClose={() => {
+            setDetailModalKab(null);
+            setDetailModalInitialMerk(null);
+          }}
           kabupaten={activeDetailKab}
           komoditas={selectedKomoditas}
           onUpdateKabupaten={handleUpdateKabupaten}
@@ -1826,6 +1918,7 @@ export default function App() {
           }
           currentUser={currentUser}
           onOpenAuth={() => setIsAuthModalOpen(true)}
+          initialMerk={detailModalInitialMerk}
         />
       )}
 

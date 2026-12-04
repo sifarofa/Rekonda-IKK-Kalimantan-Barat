@@ -48,6 +48,7 @@ interface DetailModalProps {
   ) => void;
   currentUser: UserAuth;
   onOpenAuth: () => void;
+  initialMerk?: string | null;
 }
 
 type RespondentSortField =
@@ -74,7 +75,8 @@ export const DetailModal: React.FC<DetailModalProps> = ({
   onBatchChangeAllRespondentsTipeSewa,
   onOpenLkForRespondent,
   currentUser,
-  onOpenAuth
+  onOpenAuth,
+  initialMerk = null
 }) => {
   const isSewaAlat = isSewaAlatKomoditas(komoditas.kode);
   const isPemilik = currentUser.isOwner || currentUser.role === 'pemilik';
@@ -191,14 +193,21 @@ export const DetailModal: React.FC<DetailModalProps> = ({
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [kabupaten?.respondents]);
 
-  // Sync note and reset filters when kabupaten changes
+  // Sync note and reset filters when kabupaten or initialMerk changes
   React.useEffect(() => {
     setNoteContent(kabupaten?.catatan || '');
     setIsEditingNote(false);
-    setSelectedMerk('all');
+    if (initialMerk && initialMerk !== 'all') {
+      const matchedMerk = availableMerks.find(
+        (m) => m.trim().toLowerCase() === initialMerk.trim().toLowerCase()
+      );
+      setSelectedMerk(matchedMerk || 'all');
+    } else {
+      setSelectedMerk('all');
+    }
     setStatus2026Filter('all');
     setCurrentPage(1);
-  }, [kabupaten?.id, kabupaten?.catatan]);
+  }, [kabupaten?.id, kabupaten?.catatan, initialMerk, availableMerks]);
 
   const handleSort = (field: RespondentSortField) => {
     if (sortField === field) {

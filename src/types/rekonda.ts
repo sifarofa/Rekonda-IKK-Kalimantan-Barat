@@ -38,6 +38,13 @@ export interface LkSewaAlatData {
   updatedAt?: string;
 }
 
+export interface MerekRekonStatusEntry {
+  statusRekon: StatusRekon;
+  catatan: string;
+  isVerified?: boolean;
+  updatedAt?: string;
+}
+
 export interface KabupatenRekon {
   id: string;
   kode: string;
@@ -69,6 +76,7 @@ export interface KabupatenRekon {
   statusRekon: StatusRekon;
   aksiRekon?: string;       // Tindak lanjut / konfirmasi yang dilakukan
   isVerified?: boolean;
+  merekRekonStatus?: Record<string, MerekRekonStatusEntry>;
   
   // Konfirmasi & Lembar Kerja Penghitungan Sewa Alat (Kode 5101 - 5803)
   tipeSewa?: TipeSewaAlat;
